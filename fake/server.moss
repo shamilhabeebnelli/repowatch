@@ -12,6 +12,13 @@ fn phase() {
   return trim(unwrap(text));
 }
 
+fn updates() {
+  if (phase() != "group") {
+    return [];
+  }
+  return [{ update_id: 500, my_chat_member: { chat: { id: -1001234, title: "DeNelliGoChat", type: "supergroup" }, from: { id: 42, first_name: "Nelli" }, new_chat_member: { status: "member" } } }];
+}
+
 fn repo_go_gram(forks, stars) {
   return { full_name: "DeNelli-Go/go-gram", stargazers_count: stars, forks_count: forks, open_issues_count: 0, description: "the go library", archived: false, pushed_at: "2026-12-20T10:00:00Z", fork: false };
 }
@@ -52,14 +59,21 @@ fn handle(req) {
   if (req.method == "POST" and contains(req.path, "sendMessage")) {
     let parsed = parse_json(req.body);
     let text = req.body;
+    let chat = "?";
     if (is_ok(parsed)) {
       let body = unwrap(parsed);
       if (body.text != nil) {
         text = str(body.text);
       }
+      if (body.chat_id != nil) {
+        chat = str(body.chat_id);
+      }
     }
-    append_file(sent_path, text + "\n---\n");
+    append_file(sent_path, chat + "|" + text + "\n---\n");
     return json({ ok: true, result: { message_id: 1 } });
+  }
+  if (contains(req.path, "getUpdates")) {
+    return json({ ok: true, result: updates() });
   }
   if (contains(req.path, "getMe")) {
     return json({ ok: true, result: { id: 1, username: "fake_watch_bot" } });

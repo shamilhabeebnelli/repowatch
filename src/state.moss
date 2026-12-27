@@ -24,7 +24,7 @@ fn folder_of(path) {
 }
 
 fn blank() {
-  return { version: 1, primed: false, repos: {}, followers: 0, follower_logins: [], seen: [], cursor: {}, rotate: 0, cycles: 0, sent: 0 };
+  return { version: 1, primed: false, repos: {}, followers: 0, follower_logins: [], seen: [], cursor: {}, rotate: 0, destination: { chat: "", title: "" }, tg_offset: 0, cycles: 0, sent: 0 };
 }
 
 export fn file() {

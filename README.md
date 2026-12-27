@@ -55,20 +55,29 @@ one line than a hundred backlog messages.
 
 ## Where messages go
 
-`src/tg.moss` is the only module that knows where a message goes. With `BOT_TOKEN` and `CHAT_ID` set it
-posts to the Telegram Bot API. Without them it writes the same line to the log, so the bot can run and
-record events before a destination is chosen.
+The destination is a group, and the bot finds it by itself. When it is added to a group it receives a
+`my_chat_member` update carrying that chat's id and title. If no destination is saved yet, it saves that
+one and posts one short hello there, so it is obvious the wiring worked. Once a destination is saved,
+every other group is ignored and the first one is logged as ignored.
 
-The bot never calls `getUpdates`, so it cannot fight another bot for updates and it never answers
-anyone. It is a notifier.
+`/where` in the group, or in any chat the bot is in, answers with the saved chat id and title. The
+startup log prints the same line, so the destination can be confirmed without the dashboard.
+
+`src/tg.moss` is the only module that talks to Telegram. With `BOT_TOKEN` set it posts through the Bot
+API; without it every message goes to the log instead, so the bot can run and record events before a
+token exists. `CHAT_ID` is an optional override that seeds the destination, which is how the tests
+drive it.
+
+The bot calls `getUpdates` only for the group-add event and for `/where`; it never answers anything
+else.
 
 ## Settings
 
 | name | default | meaning |
 | --- | --- | --- |
 | `GITHUB_TOKEN` | none | classic token with `repo` and `workflow`. Without it the bot refuses to start. |
-| `BOT_TOKEN` | none | Telegram bot token. Without it, or without `CHAT_ID`, messages go to the log. |
-| `CHAT_ID` | none | the chat the bot posts to. |
+| `BOT_TOKEN` | none | Telegram bot token. Without it, messages go to the log. |
+| `CHAT_ID` | none | optional override that seeds the destination, for tests and manual runs. |
 | `STATE_PATH` | `data/state.json` | where the memory lives. |
 | `INTERVAL_SECONDS` | `600` | time between cycles. |
 | `WATCH_SLICE` | `16` | how many repos are checked for watchers per cycle. |
@@ -89,18 +98,20 @@ With Docker:
 
 ```
 docker build -t repowatch .
-docker run -e GITHUB_TOKEN=... -e BOT_TOKEN=... -e CHAT_ID=... -v repowatch:/data repowatch
+docker run -e GITHUB_TOKEN=... -e BOT_TOKEN=... -v repowatch:/data repowatch
 ```
 
 ## Tests
 
-45 checks in `test/`, run with `moss test test`. They cover the snapshot and diff engine, the fork
-deletion diff, the feed mapping, the message text, the date arithmetic and the state round trip.
+55 checks in `test/`, run with `moss test test`. They cover the snapshot and diff engine, the fork
+deletion diff, the feed mapping, the message text, the date arithmetic, the destination rules and the
+state round trip.
 
 `fake/server.moss` is a fake GitHub and a fake Telegram written in moss. The CI run starts it, primes
 the bot against one world, swaps to a second world where someone starred, someone forked, a fork was
 deleted and a follower left, runs a second cycle, and checks that exactly those four changes were
-posted.
+posted. A third run starts with no destination and is added to a fake group, and the run checks that it
+saved that group and said hello in it.
 
 ## Cost
 

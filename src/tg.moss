@@ -18,16 +18,8 @@ fn token() {
   return value;
 }
 
-fn chat() {
-  let value = env("CHAT_ID");
-  if (value == nil) {
-    return "";
-  }
-  return str(value);
-}
-
 export fn enabled() {
-  return len(token()) > 0 and len(chat()) > 0;
+  return len(token()) > 0;
 }
 
 export fn scrub(text) {
@@ -122,8 +114,8 @@ export fn call(method, payload) -> result<any> {
   return ok(body.result);
 }
 
-export fn send(text) -> result<any> {
-  let payload = { chat_id: chat(), text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
+export fn send_to(chat, text) -> result<any> {
+  let payload = { chat_id: chat, text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
   let answer = call("sendMessage", payload);
   let attempt = 0;
   while (is_err(answer) and attempt < 2) {
@@ -160,10 +152,23 @@ export fn username() {
   return cached_username;
 }
 
-export fn deliver(html, plain) -> result<any> {
-  if (enabled() == false) {
+export fn updates(offset, wait) -> result<list<any>> {
+  let payload = { offset: offset, timeout: wait, allowed_updates: ["message", "my_chat_member"] };
+  let answer = call("getUpdates", payload);
+  if (is_err(answer)) {
+    return err(error_of(answer));
+  }
+  let items = unwrap(answer);
+  if (type(items) != "list") {
+    return ok([]);
+  }
+  return ok(items);
+}
+
+export fn deliver(chat, html, plain) -> result<any> {
+  if (enabled() == false or len(str(chat)) == 0) {
     print "log: " + plain;
     return ok(nil);
   }
-  return send(html);
+  return send_to(chat, html);
 }

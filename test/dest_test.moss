@@ -1,0 +1,78 @@
+import "../src/dest.moss" as dest;
+
+fn joined(chat_id, title, kind) {
+  return { update_id: 1, my_chat_member: { chat: { id: chat_id, title: title, type: kind }, new_chat_member: { status: "member" } } };
+}
+
+fn said(update_id, text, chat_id) {
+  return { update_id: update_id, message: { chat: { id: chat_id }, text: text } };
+}
+
+test("an empty destination says so", fn () {
+  let answer = dest.describe(dest.blank(), "@bot");
+  assert_equal(contains(answer, "no destination yet"), true);
+  assert_equal(dest.is_set(dest.blank()), false);
+});
+
+test("being added to a group sets the destination once", fn () {
+  let outcome = dest.handle(joined(-1001234, "DeNelliGoChat", "supergroup"), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(outcome.destination.chat, "-1001234");
+  assert_equal(outcome.destination.title, "DeNelliGoChat");
+  assert_equal(contains(outcome.hello, "repowatch is live"), true);
+  assert_equal(contains(outcome.hello, "DeNelli-Go"), true);
+});
+
+test("a second group is ignored once one is set", fn () {
+  let first = dest.handle(joined(-1001234, "DeNelliGoChat", "supergroup"), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  let second = dest.handle(joined(-1009999, "SomeOtherGroup", "group"), first.destination, "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(second.destination.chat, "-1001234");
+  assert_equal(len(second.hello), 0);
+  assert_equal(contains(second.note, "ignoring"), true);
+});
+
+test("being added again to the same group changes nothing", fn () {
+  let first = dest.handle(joined(-1001234, "DeNelliGoChat", "supergroup"), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  let again = dest.handle(joined(-1001234, "DeNelliGoChat", "supergroup"), first.destination, "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(again.destination.chat, "-1001234");
+  assert_equal(len(again.hello), 0);
+  assert_equal(contains(again.note, "already wired"), true);
+});
+
+test("a private chat is not a destination", fn () {
+  let outcome = dest.handle(joined(42, "", "private"), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(dest.is_set(outcome.destination), false);
+  assert_equal(len(outcome.hello), 0);
+});
+
+test("a bot that was removed does not set anything", fn () {
+  let update = joined(-1001234, "DeNelliGoChat", "supergroup");
+  update["my_chat_member"]["new_chat_member"]["status"] = "left";
+  let outcome = dest.handle(update, dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(dest.is_set(outcome.destination), false);
+});
+
+test("where answers with the saved chat", fn () {
+  let saved = { chat: "-1001234", title: "DeNelliGoChat" };
+  let outcome = dest.handle(said(2, "/where", -1001234), saved, "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(contains(outcome.reply, "DeNelliGoChat"), true);
+  assert_equal(contains(outcome.reply, "-1001234"), true);
+  assert_equal(outcome.reply_chat, "-1001234");
+});
+
+test("where answers with the group command form too", fn () {
+  let saved = { chat: "-1001234", title: "DeNelliGoChat" };
+  let outcome = dest.handle(said(3, "/where@watch_bot", -1001234), saved, "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(contains(outcome.reply, "DeNelliGoChat"), true);
+});
+
+test("where with nothing set says what to do", fn () {
+  let outcome = dest.handle(said(4, "/where", 42), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(contains(outcome.reply, "DeNelliGoChat"), true);
+  assert_equal(contains(outcome.reply, "no destination yet"), true);
+});
+
+test("an unrelated message is left alone", fn () {
+  let outcome = dest.handle(said(5, "hello there", 42), dest.blank(), "watch_bot", "DeNelli-Go", "shamilhabeebnelli");
+  assert_equal(len(outcome.reply), 0);
+  assert_equal(len(outcome.hello), 0);
+});

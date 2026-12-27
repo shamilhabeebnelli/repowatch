@@ -36,10 +36,18 @@ jobs:
           GITHUB_TOKEN=fake GITHUB_API_BASE=http://127.0.0.1:8291 TELEGRAM_API_BASE=http://127.0.0.1:8291 BOT_TOKEN=fake CHAT_ID=1 RUN_ONCE=1 WATCH_SLICE=5 node /tmp/moss/bin/moss.js src/main.moss | tee /tmp/run1.log
           echo 2 > /tmp/repowatch-phase
           GITHUB_TOKEN=fake GITHUB_API_BASE=http://127.0.0.1:8291 TELEGRAM_API_BASE=http://127.0.0.1:8291 BOT_TOKEN=fake CHAT_ID=1 RUN_ONCE=1 WATCH_SLICE=5 node /tmp/moss/bin/moss.js src/main.moss | tee /tmp/run2.log
-          grep -q "watching 2 repos" /tmp/repowatch-sent.txt
+          grep -q "1|watching 2 repos" /tmp/repowatch-sent.txt
           grep -q "starred by" /tmp/repowatch-sent.txt
           grep -q "newforker" /tmp/repowatch-sent.txt
           grep -q "fork deleted, was" /tmp/repowatch-sent.txt
           grep -q "follower left" /tmp/repowatch-sent.txt
-          grep -q "0 new" /tmp/run2.log && exit 1 || true
+          if grep -q ", 0 new" /tmp/run2.log; then echo "the second cycle reported nothing"; exit 1; fi
           echo "the fake cycle reported every change"
+      - name: the bot saves the group it is added to and says hello there
+        run: |
+          echo group > /tmp/repowatch-phase
+          rm -f /tmp/repowatch-sent.txt /tmp/group-state.json
+          GITHUB_TOKEN=fake GITHUB_API_BASE=http://127.0.0.1:8291 TELEGRAM_API_BASE=http://127.0.0.1:8291 BOT_TOKEN=fake STATE_PATH=/tmp/group-state.json RUN_ONCE=1 WATCH_SLICE=5 node /tmp/moss/bin/moss.js src/main.moss | tee /tmp/run3.log
+          grep -q "no destination yet" /tmp/run3.log
+          grep -q -- "-1001234|repowatch is live" /tmp/repowatch-sent.txt
+          grep -q "DeNelliGoChat" /tmp/run3.log

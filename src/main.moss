@@ -4,6 +4,7 @@ import "watch.moss" as watch;
 import "feed.moss" as feed;
 import "format.moss" as format;
 import "tg.moss" as tg;
+import "dest.moss" as dest;
 
 let ORG = "DeNelli-Go";
 
@@ -163,7 +164,7 @@ fn prime(st) {
   st["primed"] = true;
   state.save();
   let places = len(keys(st.repos));
-  tg.deliver("watching " + str(places) + " repos · " + ORG + " and " + USER, "watching " + str(places) + " repos on " + ORG + " and " + USER);
+  tg.deliver(st.destination.chat, "watching " + str(places) + " repos · " + ORG + " and " + USER, "watching " + str(places) + " repos on " + ORG + " and " + USER);
   print "prime: done, watching " + str(places) + " repos";
   return nil;
 }
@@ -328,7 +329,7 @@ fn read_followers(st, collected, gap) {
   return nil;
 }
 
-fn deliver(items, offset) {
+fn deliver_to(chat, items, offset) {
   if (len(items) == 0) {
     return 0;
   }
@@ -339,7 +340,7 @@ fn deliver(items, offset) {
   }
   let sent = 0;
   for (chunk in chunks) {
-    let answer = tg.deliver(chunk, join(plain, "\n"));
+    let answer = tg.deliver(chat, chunk, join(plain, "\n"));
     if (is_ok(answer)) {
       sent = sent + 1;
     } else {
@@ -358,13 +359,66 @@ fn cycle(st) {
   read_followers(st, collected, gap);
   let deduped = watch.dedupe(collected, st.seen);
   let offset = env_number("TZ_OFFSET_MINUTES", 330);
-  let sent = deliver(deduped.events, offset);
+  let sent = deliver_to(st.destination.chat, deduped.events, offset);
   st["seen"] = watch.remember(st.seen, deduped.keys, SEEN_LIMIT);
   st["cycles"] = st.cycles + 1;
   st["sent"] = st.sent + sent;
   state.save();
   print "cycle " + str(st.cycles) + ": " + str(len(collected)) + " seen, " + str(len(deduped.events)) + " new, " + str(sent) + " sent, github left " + str(github.remaining());
   return len(deduped.events);
+}
+
+fn seed_destination(st) {
+  if (dest.is_set(st.destination)) {
+    return nil;
+  }
+  let wanted = env("CHAT_ID");
+  if (wanted == nil or len(str(wanted)) == 0) {
+    return nil;
+  }
+  st["destination"] = { chat: str(wanted), title: "chat " + str(wanted) };
+  print "destination: taken from CHAT_ID";
+  return nil;
+}
+
+fn poll_updates(st, wait) {
+  if (tg.enabled() == false) {
+    return nil;
+  }
+  let offset = st.tg_offset;
+  if (type(offset) != "number") {
+    offset = 0;
+  }
+  let answer = tg.updates(offset, wait);
+  if (is_err(answer)) {
+    print "updates: " + error_of(answer);
+    return nil;
+  }
+  let items = unwrap(answer);
+  let highest = offset;
+  for (update in items) {
+    if (type(update.update_id) == "number" and update.update_id + 1 > highest) {
+      highest = update.update_id + 1;
+    }
+    let outcome = dest.handle(update, st.destination, tg.username(), ORG, USER);
+    st["destination"] = outcome.destination;
+    if (len(outcome.hello) > 0) {
+      tg.deliver(st.destination.chat, outcome.hello, outcome.hello);
+      print "destination: set to " + dest.describe(st.destination, tg.username());
+      state.save();
+    }
+    if (len(outcome.reply) > 0) {
+      tg.deliver(outcome.reply_chat, outcome.reply, outcome.reply);
+    }
+    if (len(outcome.note) > 0) {
+      print "destination: " + outcome.note;
+    }
+  }
+  if (highest != offset) {
+    st["tg_offset"] = highest;
+    state.save();
+  }
+  return nil;
 }
 
 let st = state.get();
@@ -385,22 +439,30 @@ if (len(github.token()) == 0) {
   if (tg.enabled()) {
     let name = tg.username();
     if (len(name) > 0) {
-      print "delivery: telegram as @" + name;
+      print "telegram: as @" + name;
     } else {
-      print "delivery: telegram, the bot name is not readable yet";
+      print "telegram: the bot name is not readable yet";
     }
+    seed_destination(st);
   } else {
-    print "delivery: log only, no BOT_TOKEN and CHAT_ID set";
+    print "telegram: no BOT_TOKEN, nothing is sent";
   }
+  print "destination: " + dest.describe(st.destination, "@" + tg.username());
   if (st.primed != true) {
     prime(st);
   }
   if (once == "1") {
+    poll_updates(st, 0);
     cycle(st);
   } else {
+    let last = 0;
     while (true) {
-      cycle(st);
-      sleep(interval * 1000);
+      poll_updates(st, 20);
+      let now = clock();
+      if (last == 0 or now - last >= interval) {
+        cycle(st);
+        last = clock();
+      }
     }
   }
 }

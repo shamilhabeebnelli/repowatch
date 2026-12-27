@@ -1,0 +1,102 @@
+module dest;
+
+fn text_of(value) {
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+fn field_of(source, name) {
+  if (type(source) != "map") {
+    return nil;
+  }
+  return source[name];
+}
+
+export fn blank() {
+  return { chat: "", title: "" };
+}
+
+export fn is_set(destination) {
+  if (destination == nil) {
+    return false;
+  }
+  if (type(destination) != "map") {
+    return false;
+  }
+  return len(text_of(destination.chat)) > 0;
+}
+
+export fn describe(destination, bot) {
+  if (is_set(destination) == false) {
+    return "no destination yet. Add " + bot + " to the DeNelliGoChat group and I will report there.";
+  }
+  return "reporting to " + text_of(destination.title) + " (" + text_of(destination.chat) + ")";
+}
+
+fn is_group(chat_type) {
+  if (chat_type == "group") {
+    return true;
+  }
+  if (chat_type == "supergroup") {
+    return true;
+  }
+  return false;
+}
+
+fn is_in(status) {
+  if (status == "member") {
+    return true;
+  }
+  if (status == "administrator") {
+    return true;
+  }
+  if (status == "creator") {
+    return true;
+  }
+  return false;
+}
+
+export fn handle(update, destination, bot, org, user) {
+  let out = { destination: destination, hello: "", reply: "", note: "" };
+  if (is_set(destination) == false) {
+    out.destination = blank();
+  }
+  let joined = field_of(update, "my_chat_member");
+  if (joined != nil) {
+    let chat = field_of(joined, "chat");
+    let chat_type = text_of(field_of(chat, "type"));
+    let chat_id = text_of(field_of(chat, "id"));
+    let title = text_of(field_of(chat, "title"));
+    let status = text_of(field_of(field_of(joined, "new_chat_member"), "status"));
+    if (is_group(chat_type) and is_in(status)) {
+      if (is_set(out.destination) == false) {
+        out.destination = { chat: chat_id, title: title };
+        out.hello = "repowatch is live. Every star, fork, fork deletion, watcher and new follower on " + org + " and " + user + " lands here.";
+      } else {
+        if (text_of(out.destination.chat) == chat_id) {
+          out.note = "already wired to " + text_of(out.destination.title);
+        } else {
+          out.note = "ignoring " + title + ": already reporting to " + text_of(out.destination.title);
+        }
+      }
+    }
+    return out;
+  }
+  let message = field_of(update, "message");
+  if (message != nil) {
+    let text = trim(text_of(field_of(message, "text")));
+    let chat_id = text_of(field_of(field_of(message, "chat"), "id"));
+    if (text == "/where" or text == "/where@" + bot) {
+      out.reply = describe(out.destination, bot);
+    }
+    if (text == "/start") {
+      out.reply = describe(out.destination, bot);
+    }
+    if (len(out.reply) > 0) {
+      out.reply_chat = chat_id;
+    }
+  }
+  return out;
+}
