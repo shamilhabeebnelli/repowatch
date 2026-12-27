@@ -1,0 +1,172 @@
+import "../src/watch.moss" as watch;
+
+fn repo(name, stars, forks, description) {
+  return { full_name: name, stargazers_count: stars, forks_count: forks, open_issues_count: 0, description: description, archived: false, pushed_at: "2026-12-20T10:00:00Z", fork: false };
+}
+
+fn plain_state(name, stars, forks) {
+  return { full_name: name, stars: stars, forks: forks, issues: 0, description: "", archived: false, pushed: "", is_fork: false };
+}
+
+test("a snapshot reads the counts github sends", fn () {
+  let one = watch.snapshot(repo("a/b", 4, 2, "hello"));
+  assert_equal(one.stars, 4);
+  assert_equal(one.forks, 2);
+  assert_equal(one.full_name, "a/b");
+});
+
+test("a snapshot treats a missing count as zero", fn () {
+  let one = watch.snapshot({ full_name: "a/b" });
+  assert_equal(one.stars, 0);
+  assert_equal(one.forks, 0);
+  assert_equal(one.archived, false);
+});
+
+test("a repo that was not there before is a new repo", fn () {
+  let before = {};
+  let after = watch.snapshots([repo("a/b", 1, 0, "")]);
+  let result = watch.diff(before, after);
+  assert_equal(len(result.events), 1);
+  assert_equal(result.events[0].kind, "repo_new");
+  assert_equal(result.events[0].repo, "a/b");
+  assert_equal(len(result.probes), 0);
+});
+
+test("a star count that grew asks for the names", fn () {
+  let before = { "a/b": plain_state("a/b", 3, 0) };
+  let after = watch.snapshots([repo("a/b", 4, 0, "")]);
+  let result = watch.diff(before, after);
+  assert_equal(len(result.events), 0);
+  assert_equal(len(result.probes), 1);
+  assert_equal(result.probes[0].kind, "stars");
+});
+
+test("a fork count that fell asks for the names", fn () {
+  let before = { "a/b": plain_state("a/b", 0, 2) };
+  let after = watch.snapshots([repo("a/b", 0, 1, "")]);
+  let result = watch.diff(before, after);
+  assert_equal(len(result.probes), 1);
+  assert_equal(result.probes[0].kind, "forks");
+});
+
+test("an unchanged repo says nothing", fn () {
+  let before = { "a/b": plain_state("a/b", 3, 1) };
+  let after = watch.snapshots([repo("a/b", 3, 1, "")]);
+  let result = watch.diff(before, after);
+  assert_equal(len(result.events), 0);
+  assert_equal(len(result.probes), 0);
+});
+
+test("a new description is reported once", fn () {
+  let before = { "a/b": plain_state("a/b", 0, 0) };
+  let after = watch.snapshots([repo("a/b", 0, 0, "now with words")]);
+  let result = watch.diff(before, after);
+  assert_equal(len(result.events), 1);
+  assert_equal(result.events[0].kind, "repo_changed");
+});
+
+test("a repo that vanished is reported", fn () {
+  let before = { "a/b": plain_state("a/b", 0, 0) };
+  let after = {};
+  let result = watch.diff(before, after);
+  assert_equal(len(result.events), 1);
+  assert_equal(result.events[0].kind, "repo_gone");
+});
+
+test("the known lists are carried into the next state", fn () {
+  let one = plain_state("a/b", 1, 1);
+  one["forks_known"] = ["x"];
+  one["stars_known"] = ["y"];
+  let before = { "a/b": one };
+  let after = watch.snapshots([repo("a/b", 1, 1, "")]);
+  let result = watch.diff(before, after);
+  assert_equal(result.next["a/b"].forks_known, ["x"]);
+  assert_equal(result.next["a/b"].stars_known, ["y"]);
+});
+
+test("a new fork is named when the feed did not cover it", fn () {
+  let was = plain_state("a/b", 0, 0);
+  was["forks_known"] = ["old"];
+  let items = [{ owner: { login: "old" } }, { owner: { login: "fresh" } }];
+  let outcome = watch.probe("forks", "a/b", items, was, true);
+  assert_equal(len(outcome.events), 1);
+  assert_equal(outcome.events[0].kind, "fork");
+  assert_equal(outcome.events[0].actor, "fresh");
+});
+
+test("a new fork is left to the feed when the feed is healthy", fn () {
+  let was = plain_state("a/b", 0, 0);
+  was["forks_known"] = ["old"];
+  let items = [{ owner: { login: "old" } }, { owner: { login: "fresh" } }];
+  let outcome = watch.probe("forks", "a/b", items, was, false);
+  assert_equal(len(outcome.events), 0);
+  assert_equal(outcome.logins, ["old", "fresh"]);
+});
+
+test("a fork that is gone is always reported", fn () {
+  let was = plain_state("a/b", 0, 1);
+  was["forks_known"] = ["old", "kept"];
+  let items = [{ owner: { login: "kept" } }];
+  let outcome = watch.probe("forks", "a/b", items, was, false);
+  assert_equal(len(outcome.events), 1);
+  assert_equal(outcome.events[0].kind, "fork_deleted");
+  assert_equal(outcome.events[0].actor, "old");
+});
+
+test("an unstar is always reported", fn () {
+  let was = plain_state("a/b", 2, 0);
+  was["stars_known"] = ["one", "two"];
+  let items = [{ login: "one" }];
+  let outcome = watch.probe("stars", "a/b", items, was, false);
+  assert_equal(len(outcome.events), 1);
+  assert_equal(outcome.events[0].kind, "unstar");
+  assert_equal(outcome.field, "stars_known");
+});
+
+test("a watcher arriving and leaving is told apart", fn () {
+  let was = plain_state("a/b", 0, 0);
+  was["watchers_known"] = ["one"];
+  let outcome = watch.probe("watchers", "a/b", [{ login: "two" }], was, true);
+  assert_equal(len(outcome.events), 2);
+  assert_equal(outcome.events[0].kind, "watch");
+  assert_equal(outcome.events[1].kind, "unwatch");
+});
+
+test("a new follower is named from the profile", fn () {
+  let was = { follower_logins: ["ada"] };
+  let outcome = watch.probe("followers", "shamilhabeebnelli", [{ login: "ada" }, { login: "linus" }], was, true);
+  assert_equal(len(outcome.events), 1);
+  assert_equal(outcome.events[0].kind, "follower");
+  assert_equal(outcome.events[0].actor, "linus");
+});
+
+test("the same event twice in one cycle is sent once", fn () {
+  let one = watch.event("fork", "a/b", "x", "", "");
+  let two = watch.event("fork", "a/b", "x", "", "");
+  let outcome = watch.dedupe([one, two], []);
+  assert_equal(len(outcome.events), 1);
+  assert_equal(len(outcome.keys), 1);
+});
+
+test("an event already sent is not sent again", fn () {
+  let one = watch.event("fork", "a/b", "x", "", "");
+  let key = watch.key_of(one);
+  let outcome = watch.dedupe([one], [key]);
+  assert_equal(len(outcome.events), 0);
+});
+
+test("a star can come back the next day", fn () {
+  let today = watch.event("star", "a/b", "x", "", "");
+  today["time"] = "2026-12-27T03:00:00Z";
+  let tomorrow = watch.event("star", "a/b", "x", "", "");
+  tomorrow["time"] = "2026-12-28T03:00:00Z";
+  let outcome = watch.dedupe([today, tomorrow], [watch.key_of(today)]);
+  assert_equal(len(outcome.events), 1);
+});
+
+test("the seen list keeps the newest keys only", fn () {
+  let seen = ["a", "b", "c", "d"];
+  let out = watch.remember(seen, ["e"], 3);
+  assert_equal(len(out), 3);
+  assert_equal(out[2], "e");
+});

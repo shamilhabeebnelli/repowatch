@@ -1,0 +1,111 @@
+module feed;
+
+fn text_of(value) {
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+fn field_of(source, name) {
+  if (type(source) != "map") {
+    return nil;
+  }
+  return source[name];
+}
+
+fn base(type_name, repo, actor, when, id, url, detail) {
+  return { kind: type_name, repo: repo, actor: actor, url: url, detail: detail, time: when, id: id };
+}
+
+fn converted(item, self) {
+  let type_name = text_of(item.type);
+  let actor = text_of(field_of(field_of(item, "actor"), "login"));
+  let repo = text_of(field_of(field_of(item, "repo"), "name"));
+  let when = text_of(item.created_at);
+  let id = text_of(item.id);
+  let payload = field_of(item, "payload");
+  let action = text_of(field_of(payload, "action"));
+  let ref_type = text_of(field_of(payload, "ref_type"));
+  let repo_url = "https://github.com/" + repo;
+  if (actor == self) {
+    return nil;
+  }
+  if (type_name == "WatchEvent") {
+    return base("star", repo, actor, when, id, repo_url, "");
+  }
+  if (type_name == "ForkEvent") {
+    let fork_name = text_of(field_of(field_of(payload, "forkee"), "full_name"));
+    let fork_url = repo_url;
+    if (len(fork_name) > 0) {
+      fork_url = "https://github.com/" + fork_name;
+    }
+    return base("fork", repo, actor, when, id, fork_url, fork_name);
+  }
+  if (type_name == "CreateEvent" and ref_type == "repository") {
+    return base("repo_new", repo, actor, when, id, repo_url, "");
+  }
+  if (type_name == "DeleteEvent" and ref_type == "repository") {
+    return base("repo_gone", repo, actor, when, id, repo_url, "");
+  }
+  if (type_name == "ReleaseEvent") {
+    let tag = text_of(field_of(field_of(payload, "release"), "tag_name"));
+    return base("release", repo, actor, when, id, repo_url, tag);
+  }
+  if (type_name == "PublicEvent") {
+    return base("made_public", repo, actor, when, id, repo_url, "");
+  }
+  if (type_name == "IssuesEvent") {
+    if (action == "opened") {
+      return base("issue", repo, actor, when, id, repo_url, text_of(field_of(field_of(payload, "issue"), "title")));
+    }
+    if (action == "closed") {
+      return base("issue_closed", repo, actor, when, id, repo_url, text_of(field_of(field_of(payload, "issue"), "title")));
+    }
+    return nil;
+  }
+  if (type_name == "PullRequestEvent") {
+    let title = text_of(field_of(field_of(payload, "pull_request"), "title"));
+    if (action == "opened") {
+      return base("pull_request", repo, actor, when, id, repo_url, title);
+    }
+    if (action == "closed") {
+      let merged = field_of(field_of(payload, "pull_request"), "merged");
+      if (merged == true) {
+        return base("pull_request_merged", repo, actor, when, id, repo_url, title);
+      }
+      return base("pull_request_closed", repo, actor, when, id, repo_url, title);
+    }
+    return nil;
+  }
+  if (type_name == "MemberEvent" and action == "added") {
+    return base("member", repo, actor, when, id, repo_url, "");
+  }
+  return nil;
+}
+
+export fn convert(items, self) {
+  let out = [];
+  for (item in items) {
+    let one = converted(item, self);
+    if (one != nil) {
+      push(out, one);
+    }
+  }
+  return out;
+}
+
+export fn ids(items) {
+  let out = [];
+  for (item in items) {
+    push(out, text_of(item.id));
+  }
+  return out;
+}
+
+export fn newest(items) {
+  if (len(items) == 0) {
+    return "";
+  }
+  return text_of(items[0].id);
+}

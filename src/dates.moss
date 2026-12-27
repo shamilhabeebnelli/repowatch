@@ -1,0 +1,98 @@
+module dates;
+
+fn pad(value, width) {
+  let text = str(value);
+  while (len(text) < width) {
+    text = "0" + text;
+  }
+  return text;
+}
+
+fn days_from_civil(year, month, day) {
+  let y = year;
+  if (month <= 2) {
+    y = y - 1;
+  }
+  let era = floor(y / 400);
+  let yoe = y - era * 400;
+  let shifted = month + 9;
+  if (month > 2) {
+    shifted = month - 3;
+  }
+  let doy = floor((153 * shifted + 2) / 5) + day - 1;
+  let doe = yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+fn civil_from_days(days) {
+  let z = days + 719468;
+  let era = floor(z / 146097);
+  let doe = z - era * 146097;
+  let yoe = floor((doe - floor(doe / 1460) + floor(doe / 36524) - floor(doe / 146096)) / 365);
+  let y = yoe + era * 400;
+  let doy = doe - (365 * yoe + floor(yoe / 4) - floor(yoe / 100));
+  let mp = floor((5 * doy + 2) / 153);
+  let day = doy - floor((153 * mp + 2) / 5) + 1;
+  let month = mp + 3;
+  if (mp >= 10) {
+    month = mp - 9;
+    y = y + 1;
+  }
+  return { year: y, month: month, day: day };
+}
+
+fn number_at(parts, index, fallback) {
+  if (index >= len(parts)) {
+    return fallback;
+  }
+  let parsed = parse_number(parts[index]);
+  if (is_err(parsed)) {
+    return fallback;
+  }
+  return unwrap(parsed);
+}
+
+fn clock_part(text) {
+  if (len(text) < 2) {
+    return 0;
+  }
+  return number_at([slice(text, 0, 2)], 0, 0);
+}
+
+export fn epoch_of_iso(text) {
+  if (text == nil) {
+    return 0;
+  }
+  let whole = split(str(text), "T");
+  if (len(whole) < 2) {
+    return 0;
+  }
+  let date = split(whole[0], "-");
+  let time = split(whole[1], ":");
+  let year = number_at(date, 0, 1970);
+  let month = number_at(date, 1, 1);
+  let day = number_at(date, 2, 1);
+  let hour = number_at(time, 0, 0);
+  let minute = number_at(time, 1, 0);
+  let second = 0;
+  if (len(time) > 2) {
+    second = clock_part(time[2]);
+  }
+  return days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+}
+
+export fn stamp(text, offset_minutes) {
+  let epoch = epoch_of_iso(text);
+  if (epoch == 0) {
+    return "";
+  }
+  let shifted = epoch + offset_minutes * 60;
+  let days = floor(shifted / 86400);
+  let rest = shifted - days * 86400;
+  let parts = civil_from_days(days);
+  let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  let month = names[parts.month - 1];
+  let hours = floor(rest / 3600);
+  let minutes = floor((rest - hours * 3600) / 60);
+  return pad(parts.day, 2) + " " + month + " " + pad(hours, 2) + ":" + pad(minutes, 2);
+}

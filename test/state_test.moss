@@ -1,0 +1,20 @@
+import "../src/state.moss" as state;
+
+test("what is saved comes back from the file", fn () {
+  let st = state.get();
+  st["cycles"] = 7;
+  st["seen"] = ["one", "two"];
+  state.save();
+  let text = unwrap(read_file(state.file()));
+  let back = unwrap(parse_json(text));
+  assert_equal(back.cycles, 7);
+  assert_equal(back.seen, ["one", "two"]);
+  assert_equal(back.version, 1);
+});
+
+test("a fresh state is primed false", fn () {
+  let st = state.get();
+  assert_equal(type(st.repos), "map");
+  assert_equal(type(st.cursor), "map");
+  assert_equal(type(st.seen), "list");
+});

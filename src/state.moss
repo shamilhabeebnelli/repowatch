@@ -1,0 +1,80 @@
+module state;
+
+let current: any = nil;
+
+fn state_path() {
+  let value = env("STATE_PATH");
+  if (value == nil) {
+    return "data/state.json";
+  }
+  return value;
+}
+
+fn folder_of(path) {
+  let cut = -1;
+  for (i in 0..len(path)) {
+    if (slice(path, i, i + 1) == "/") {
+      cut = i;
+    }
+  }
+  if (cut < 0) {
+    return "";
+  }
+  return slice(path, 0, cut);
+}
+
+fn blank() {
+  return { version: 1, primed: false, repos: {}, followers: 0, follower_logins: [], seen: [], cursor: {}, rotate: 0, cycles: 0, sent: 0 };
+}
+
+export fn file() {
+  return state_path();
+}
+
+export fn get() {
+  if (current != nil) {
+    return current;
+  }
+  current = blank();
+  let text = read_file(state_path());
+  if (is_err(text)) {
+    print "state: nothing saved yet at " + state_path();
+    return current;
+  }
+  let parsed = parse_json(unwrap(text));
+  if (is_err(parsed)) {
+    print "state: the saved file is not json, starting fresh";
+    return current;
+  }
+  let loaded = unwrap(parsed);
+  if (type(loaded) != "map") {
+    print "state: the saved file is not a map, starting fresh";
+    return current;
+  }
+  for (key in keys(loaded)) {
+    current[key] = loaded[key];
+  }
+  return current;
+}
+
+export fn save() {
+  if (current == nil) {
+    return nil;
+  }
+  let target = state_path();
+  let folder = folder_of(target);
+  if (len(folder) > 0) {
+    make_dir(folder);
+  }
+  let temp = target + ".tmp";
+  let written = write_file(temp, json_stringify(current));
+  if (is_err(written)) {
+    print "state: write failed: " + error_of(written);
+    return nil;
+  }
+  let moved = rename_file(temp, target);
+  if (is_err(moved)) {
+    print "state: rename failed: " + error_of(moved);
+  }
+  return nil;
+}

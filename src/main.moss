@@ -1,0 +1,406 @@
+import "state.moss" as state;
+import "github.moss" as github;
+import "watch.moss" as watch;
+import "feed.moss" as feed;
+import "format.moss" as format;
+import "tg.moss" as tg;
+
+let ORG = "DeNelli-Go";
+
+let USER = "shamilhabeebnelli";
+
+let SELF = "shamilhabeebnelli";
+
+let SEEN_LIMIT = 500;
+
+fn env_number(name, fallback) {
+  let value = env(name);
+  if (value == nil) {
+    return fallback;
+  }
+  let parsed = parse_number(value);
+  if (is_err(parsed)) {
+    return fallback;
+  }
+  return unwrap(parsed);
+}
+
+fn listed(items, wanted) {
+  for (item in items) {
+    if (str(item) == str(wanted)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn repos_of(scope) -> result<list<any>> {
+  let out = [];
+  let page = 1;
+  while (page < 4) {
+    let path = "/users/" + USER + "/repos?per_page=100&page=" + str(page);
+    if (scope == "org") {
+      path = "/orgs/" + ORG + "/repos?per_page=100&type=all&page=" + str(page);
+    }
+    let answer = github.list(path);
+    if (is_err(answer)) {
+      return err(error_of(answer));
+    }
+    let items = unwrap(answer);
+    for (item in items) {
+      push(out, item);
+    }
+    if (len(items) < 100) {
+      return ok(out);
+    }
+    page = page + 1;
+  }
+  return ok(out);
+}
+
+fn events_of(scope) -> result<list<any>> {
+  let path = "/users/" + USER + "/events?per_page=100";
+  if (scope == "org") {
+    path = "/orgs/" + ORG + "/events?per_page=100";
+  }
+  return github.list(path);
+}
+
+fn forks_of(name) -> result<list<any>> {
+  return github.list("/repos/" + name + "/forks?per_page=100&sort=newest");
+}
+
+fn stargazers_of(name) -> result<list<any>> {
+  return github.list("/repos/" + name + "/stargazers?per_page=100");
+}
+
+fn subscribers_of(name) -> result<list<any>> {
+  return github.list("/repos/" + name + "/subscribers?per_page=100");
+}
+
+fn followers_of() -> result<list<any>> {
+  return github.list("/users/" + USER + "/followers?per_page=100");
+}
+
+fn watcher_count(name) -> result<number> {
+  let answer = github.get("/repos/" + name);
+  if (is_err(answer)) {
+    return err(error_of(answer));
+  }
+  let body = unwrap(answer);
+  if (type(body.subscribers_count) != "number") {
+    return ok(0);
+  }
+  return ok(body.subscribers_count);
+}
+
+fn follower_count() -> result<number> {
+  let answer = github.get("/users/" + USER);
+  if (is_err(answer)) {
+    return err(error_of(answer));
+  }
+  let body = unwrap(answer);
+  if (type(body.followers) != "number") {
+    return ok(0);
+  }
+  return ok(body.followers);
+}
+
+fn baseline(st, name, one, kind, items) {
+  let outcome = watch.probe(kind, name, items, nil, false);
+  one[outcome.field] = outcome.logins;
+  return one;
+}
+
+fn prime(st) {
+  print "prime: reading the org and the profile, this takes a moment";
+  let repos = {};
+  for (scope in ["org", "user"]) {
+    let answer = repos_of(scope);
+    if (is_err(answer)) {
+      print "prime: " + error_of(answer);
+      continue;
+    }
+    let map = watch.snapshots(unwrap(answer));
+    for (name in keys(map)) {
+      let one = map[name];
+      one["scope"] = scope;
+      one["watchers"] = nil;
+      if (one.forks > 0) {
+        let forks = forks_of(name);
+        if (is_ok(forks)) {
+          one = baseline(st, name, one, "forks", unwrap(forks));
+        }
+      }
+      if (one.stars > 0) {
+        let stars = stargazers_of(name);
+        if (is_ok(stars)) {
+          one = baseline(st, name, one, "stars", unwrap(stars));
+        }
+      }
+      repos[name] = one;
+    }
+    print "prime: " + scope + " has " + str(len(keys(map))) + " repos";
+  }
+  st["repos"] = repos;
+  let followers = followers_of();
+  if (is_ok(followers)) {
+    let outcome = watch.probe("followers", USER, unwrap(followers), nil, false);
+    st["follower_logins"] = outcome.logins;
+    st["followers"] = len(outcome.logins);
+  }
+  let cursor = {};
+  for (scope in ["org", "user"]) {
+    let answer = events_of(scope);
+    if (is_ok(answer)) {
+      let newest = feed.newest(unwrap(answer));
+      if (len(newest) > 0) {
+        cursor[scope] = newest;
+      }
+    }
+  }
+  st["cursor"] = cursor;
+  st["primed"] = true;
+  state.save();
+  let places = len(keys(st.repos));
+  tg.deliver("watching " + str(places) + " repos · " + ORG + " and " + USER, "watching " + str(places) + " repos on " + ORG + " and " + USER);
+  print "prime: done, watching " + str(places) + " repos";
+  return nil;
+}
+
+fn read_feeds(st, collected, gap) {
+  for (scope in ["org", "user"]) {
+    let answer = events_of(scope);
+    if (is_err(answer)) {
+      print "feed: " + error_of(answer);
+      gap[scope] = true;
+      continue;
+    }
+    let items = unwrap(answer);
+    let cursor = st.cursor[scope];
+    if (cursor != nil and len(items) >= 100) {
+      if (listed(feed.ids(items), str(cursor)) == false) {
+        gap[scope] = true;
+        print "feed: the last " + scope + " event was not in the page, filling from counts";
+      }
+    }
+    let newest = feed.newest(items);
+    if (len(newest) > 0) {
+      st.cursor[scope] = newest;
+    } else {
+      st.cursor[scope] = "0";
+    }
+    let converted = feed.convert(items, SELF);
+    for (item in converted) {
+      push(collected, item);
+    }
+  }
+  return nil;
+}
+
+fn read_repos(st, gap, collected) {
+  let before = st.repos;
+  if (type(before) != "map") {
+    before = {};
+  }
+  let after = {};
+  let failed = {};
+  for (scope in ["org", "user"]) {
+    let answer = repos_of(scope);
+    if (is_err(answer)) {
+      print "repos: " + error_of(answer);
+      failed[scope] = true;
+      continue;
+    }
+    let map = watch.snapshots(unwrap(answer));
+    for (name in keys(map)) {
+      let one = map[name];
+      one["scope"] = scope;
+      after[name] = one;
+    }
+  }
+  for (name in keys(before)) {
+    let one = before[name];
+    if (after[name] == nil and failed[one.scope] == true) {
+      after[name] = one;
+    }
+  }
+  let result = watch.diff(before, after);
+  for (item in result.events) {
+    push(collected, item);
+  }
+  for (probe in result.probes) {
+    let was = before[probe.repo];
+    let want = false;
+    if (was != nil and gap[was.scope] == true) {
+      want = true;
+    }
+    let detail: any = nil;
+    if (probe.kind == "stars") {
+      detail = stargazers_of(probe.repo);
+    }
+    if (probe.kind == "forks") {
+      detail = forks_of(probe.repo);
+    }
+    if (is_err(detail)) {
+      print "probe: " + error_of(detail);
+      continue;
+    }
+    let outcome = watch.probe(probe.kind, probe.repo, unwrap(detail), was, want);
+    for (item in outcome.events) {
+      push(collected, item);
+    }
+    let target = result.next[probe.repo];
+    if (target != nil) {
+      target[outcome.field] = outcome.logins;
+    }
+  }
+  st["repos"] = result.next;
+  return nil;
+}
+
+fn read_watchers(st, collected, gap) {
+  let names = sort(keys(st.repos));
+  if (len(names) == 0) {
+    return nil;
+  }
+  let rotate = st.rotate;
+  if (type(rotate) != "number") {
+    rotate = 0;
+  }
+  let size = env_number("WATCH_SLICE", 16);
+  let taken = 0;
+  let index = rotate;
+  while (taken < size and taken < len(names)) {
+    let position = index - floor(index / len(names)) * len(names);
+    let name = names[position];
+    let one = st.repos[name];
+    let count = watcher_count(name);
+    if (is_err(count)) {
+      print "watchers: " + error_of(count);
+    } else {
+      let now = unwrap(count);
+      let known = one.watchers;
+      if (known != now) {
+        let detail = subscribers_of(name);
+        if (is_ok(detail)) {
+          let want = false;
+          if (type(known) == "number" and gap[one.scope] == true) {
+            want = true;
+          }
+          let outcome = watch.probe("watchers", name, unwrap(detail), one, want);
+          for (item in outcome.events) {
+            push(collected, item);
+          }
+          one["watchers_known"] = outcome.logins;
+        }
+        one["watchers"] = now;
+      }
+    }
+    taken = taken + 1;
+    index = index + 1;
+  }
+  st["rotate"] = index;
+  return nil;
+}
+
+fn read_followers(st, collected, gap) {
+  let count = follower_count();
+  if (is_err(count)) {
+    print "followers: " + error_of(count);
+    return nil;
+  }
+  let now = unwrap(count);
+  if (st.followers == now) {
+    return nil;
+  }
+  let detail = followers_of();
+  if (is_err(detail)) {
+    print "followers: " + error_of(detail);
+    return nil;
+  }
+  let outcome = watch.probe("followers", USER, unwrap(detail), st, gap["user"] == true);
+  for (item in outcome.events) {
+    push(collected, item);
+  }
+  st["follower_logins"] = outcome.logins;
+  st["followers"] = now;
+  return nil;
+}
+
+fn deliver(items, offset) {
+  if (len(items) == 0) {
+    return 0;
+  }
+  let chunks = format.messages(items, offset, 3500);
+  let plain = [];
+  for (item in items) {
+    push(plain, format.plain(item, offset));
+  }
+  let sent = 0;
+  for (chunk in chunks) {
+    let answer = tg.deliver(chunk, join(plain, "\n"));
+    if (is_ok(answer)) {
+      sent = sent + 1;
+    } else {
+      print "delivery failed: " + error_of(answer);
+    }
+  }
+  return sent;
+}
+
+fn cycle(st) {
+  let collected = [];
+  let gap = { org: false, user: false };
+  read_feeds(st, collected, gap);
+  read_repos(st, gap, collected);
+  read_watchers(st, collected, gap);
+  read_followers(st, collected, gap);
+  let deduped = watch.dedupe(collected, st.seen);
+  let offset = env_number("TZ_OFFSET_MINUTES", 330);
+  let sent = deliver(deduped.events, offset);
+  st["seen"] = watch.remember(st.seen, deduped.keys, SEEN_LIMIT);
+  st["cycles"] = st.cycles + 1;
+  st["sent"] = st.sent + sent;
+  state.save();
+  print "cycle " + str(st.cycles) + ": " + str(len(collected)) + " seen, " + str(len(deduped.events)) + " new, " + str(sent) + " sent, github left " + str(github.remaining());
+  return len(deduped.events);
+}
+
+let st = state.get();
+
+let interval = env_number("INTERVAL_SECONDS", 600);
+
+let once = env("RUN_ONCE");
+
+print "repowatch starting";
+
+print "state: " + state.file();
+
+print "interval: " + str(interval) + "s";
+
+if (len(github.token()) == 0) {
+  print "no GITHUB_TOKEN: set it and start me again";
+} else {
+  if (tg.enabled()) {
+    let name = tg.username();
+    if (len(name) > 0) {
+      print "delivery: telegram as @" + name;
+    } else {
+      print "delivery: telegram, the bot name is not readable yet";
+    }
+  } else {
+    print "delivery: log only, no BOT_TOKEN and CHAT_ID set";
+  }
+  if (st.primed != true) {
+    prime(st);
+  }
+  if (once == "1") {
+    cycle(st);
+  } else {
+    while (true) {
+      cycle(st);
+      sleep(interval * 1000);
+    }
+  }
+}

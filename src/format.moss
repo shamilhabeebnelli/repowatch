@@ -1,0 +1,185 @@
+module format;
+import "dates.moss" as dates;
+
+fn esc(text) {
+  let out = replace(str(text), "&", "&amp;");
+  out = replace(out, "<", "&lt;");
+  out = replace(out, ">", "&gt;");
+  return out;
+}
+
+fn link(url, label) {
+  return "<a href=\"" + esc(url) + "\">" + esc(label) + "</a>";
+}
+
+fn who(item) {
+  if (len(item.actor) == 0) {
+    return "";
+  }
+  return link("https://github.com/" + item.actor, item.actor);
+}
+
+fn repo_link(item) {
+  if (len(item.repo) == 0) {
+    return "";
+  }
+  return link("https://github.com/" + item.repo, item.repo);
+}
+
+fn title_of(item) {
+  if (len(item.detail) == 0) {
+    return "";
+  }
+  return esc(item.detail);
+}
+
+fn parts_joined(parts) {
+  let out = "";
+  for (part in parts) {
+    if (len(part) > 0) {
+      if (len(out) > 0) {
+        out = out + " · ";
+      }
+      out = out + part;
+    }
+  }
+  return out;
+}
+
+export fn line(item, offset) {
+  let when = dates.stamp(item.time, offset);
+  let kind = item.kind;
+  let head = "•";
+  let tail = "";
+  if (kind == "star") {
+    head = "⭐";
+    tail = "starred by " + who(item);
+  }
+  if (kind == "unstar") {
+    head = "☆";
+    tail = "star removed by " + who(item);
+  }
+  if (kind == "fork") {
+    head = "🍴";
+    tail = "forked by " + who(item);
+  }
+  if (kind == "fork_deleted") {
+    head = "🗑";
+    tail = "fork deleted, was " + who(item);
+  }
+  if (kind == "watch") {
+    head = "👁";
+    tail = "watched by " + who(item);
+  }
+  if (kind == "unwatch") {
+    head = "👁";
+    tail = "watch removed by " + who(item);
+  }
+  if (kind == "repo_new") {
+    head = "🆕";
+    tail = "new repo";
+  }
+  if (kind == "repo_gone") {
+    head = "❌";
+    tail = "repo gone";
+  }
+  if (kind == "repo_changed") {
+    head = "✏️";
+    tail = "description changed";
+  }
+  if (kind == "repo_archived") {
+    head = "📦";
+    tail = "archived";
+  }
+  if (kind == "repo_unarchived") {
+    head = "📦";
+    tail = "unarchived";
+  }
+  if (kind == "release") {
+    head = "🚀";
+    tail = "release " + title_of(item);
+  }
+  if (kind == "issue") {
+    head = "📥";
+    tail = "issue opened: " + title_of(item);
+  }
+  if (kind == "issue_closed") {
+    head = "📥";
+    tail = "issue closed: " + title_of(item);
+  }
+  if (kind == "pull_request") {
+    head = "🔀";
+    tail = "pull request: " + title_of(item);
+  }
+  if (kind == "pull_request_merged") {
+    head = "🔀";
+    tail = "pull request merged: " + title_of(item);
+  }
+  if (kind == "pull_request_closed") {
+    head = "🔀";
+    tail = "pull request closed: " + title_of(item);
+  }
+  if (kind == "member") {
+    head = "👥";
+    tail = "member added: " + who(item);
+  }
+  if (kind == "made_public") {
+    head = "🌍";
+    tail = "made public";
+  }
+  if (kind == "follower") {
+    head = "➕";
+    tail = "new follower: " + who(item);
+  }
+  if (kind == "unfollower") {
+    head = "➖";
+    tail = "follower left: " + who(item);
+  }
+  let place = repo_link(item);
+  if (kind == "follower" or kind == "unfollower") {
+    place = "shamilhabeebnelli";
+  }
+  return parts_joined([head, place, tail, when]);
+}
+
+export fn plain(item, offset) {
+  let when = dates.stamp(item.time, offset);
+  let parts = [item.kind, item.repo];
+  if (len(item.actor) > 0) {
+    parts = [item.kind, item.repo, item.actor];
+  }
+  if (len(item.detail) > 0) {
+    parts = [item.kind, item.repo, item.actor, item.detail];
+  }
+  if (len(when) > 0) {
+    parts = parts + [when];
+  }
+  return parts_joined(parts);
+}
+
+export fn messages(items, offset, limit) {
+  let out = [];
+  let current = "";
+  for (item in items) {
+    let one = line(item, offset);
+    if (len(current) + len(one) + 1 > limit and len(current) > 0) {
+      push(out, current);
+      current = "";
+    }
+    if (len(current) > 0) {
+      current = current + "\n";
+    }
+    current = current + one;
+  }
+  if (len(current) > 0) {
+    push(out, current);
+  }
+  return out;
+}
+
+export fn count_word(count) {
+  if (count == 1) {
+    return "1 change";
+  }
+  return str(count) + " changes";
+}

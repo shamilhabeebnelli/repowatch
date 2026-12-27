@@ -1,0 +1,81 @@
+import "../src/feed.moss" as feed;
+
+fn event(id, type_name, actor, repo_name, payload) {
+  return { id: id, type: type_name, actor: { login: actor }, repo: { name: repo_name }, created_at: "2026-12-27T03:00:00Z", payload: payload };
+}
+
+test("a star by someone else is a star", fn () {
+  let out = feed.convert([event("1", "WatchEvent", "fan", "a/b", {})], "owner");
+  assert_equal(len(out), 1);
+  assert_equal(out[0].kind, "star");
+  assert_equal(out[0].actor, "fan");
+  assert_equal(out[0].repo, "a/b");
+  assert_equal(out[0].id, "1");
+});
+
+test("his own actions are left out", fn () {
+  let out = feed.convert([event("1", "WatchEvent", "owner", "a/b", {})], "owner");
+  assert_equal(len(out), 0);
+});
+
+test("a fork carries the fork's own name", fn () {
+  let out = feed.convert([event("2", "ForkEvent", "fan", "a/b", { forkee: { full_name: "fan/b" } })], "owner");
+  assert_equal(len(out), 1);
+  assert_equal(out[0].kind, "fork");
+  assert_equal(out[0].detail, "fan/b");
+  assert_equal(out[0].url, "https://github.com/fan/b");
+});
+
+test("a new repository is a new repository", fn () {
+  let out = feed.convert([event("3", "CreateEvent", "owner", "a/new", { ref_type: "repository" })], "owner");
+  assert_equal(len(out), 0);
+  let other = feed.convert([event("3", "CreateEvent", "fan", "a/new", { ref_type: "repository" })], "owner");
+  assert_equal(len(other), 1);
+  assert_equal(other[0].kind, "repo_new");
+});
+
+test("a branch is not a repository", fn () {
+  let out = feed.convert([event("4", "CreateEvent", "fan", "a/b", { ref_type: "branch" })], "owner");
+  assert_equal(len(out), 0);
+});
+
+test("a release carries its tag", fn () {
+  let out = feed.convert([event("5", "ReleaseEvent", "fan", "a/b", { release: { tag_name: "v1.2.0" } })], "owner");
+  assert_equal(len(out), 1);
+  assert_equal(out[0].kind, "release");
+  assert_equal(out[0].detail, "v1.2.0");
+});
+
+test("an issue opened and closed are told apart", fn () {
+  let opened = feed.convert([event("6", "IssuesEvent", "fan", "a/b", { action: "opened", issue: { title: "broken" } })], "owner");
+  assert_equal(opened[0].kind, "issue");
+  assert_equal(opened[0].detail, "broken");
+  let closed = feed.convert([event("7", "IssuesEvent", "fan", "a/b", { action: "closed", issue: { title: "broken" } })], "owner");
+  assert_equal(closed[0].kind, "issue_closed");
+});
+
+test("a merged pull request is not just closed", fn () {
+  let out = feed.convert([event("8", "PullRequestEvent", "fan", "a/b", { action: "closed", pull_request: { title: "fix", merged: true } })], "owner");
+  assert_equal(len(out), 1);
+  assert_equal(out[0].kind, "pull_request_merged");
+  let plain = feed.convert([event("9", "PullRequestEvent", "fan", "a/b", { action: "closed", pull_request: { title: "fix", merged: false } })], "owner");
+  assert_equal(plain[0].kind, "pull_request_closed");
+});
+
+test("a member added is reported", fn () {
+  let out = feed.convert([event("10", "MemberEvent", "fan", "a/b", { action: "added" })], "owner");
+  assert_equal(len(out), 1);
+  assert_equal(out[0].kind, "member");
+});
+
+test("a push is not reported", fn () {
+  let out = feed.convert([event("11", "PushEvent", "fan", "a/b", {})], "owner");
+  assert_equal(len(out), 0);
+});
+
+test("the newest id is the first one", fn () {
+  let items = [event("900", "PushEvent", "fan", "a/b", {}), event("899", "PushEvent", "fan", "a/b", {})];
+  assert_equal(feed.newest(items), "900");
+  assert_equal(feed.newest([]), "");
+  assert_equal(feed.ids(items), ["900", "899"]);
+});

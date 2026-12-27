@@ -1,0 +1,23 @@
+import "../src/dates.moss" as dates;
+
+test("an iso time becomes ist", fn () {
+  assert_equal(dates.stamp("2026-12-27T02:56:16Z", 330), "27 Dec 08:26");
+});
+
+test("ist rolls into the next day", fn () {
+  assert_equal(dates.stamp("2026-12-31T18:30:00Z", 330), "01 Jan 00:00");
+});
+
+test("midnight utc is half past five in ist", fn () {
+  assert_equal(dates.stamp("2026-01-01T00:00:00Z", 330), "01 Jan 05:30");
+});
+
+test("an empty time says nothing", fn () {
+  assert_equal(dates.stamp(nil, 330), "");
+  assert_equal(dates.stamp("", 330), "");
+});
+
+test("the epoch of a known time is right", fn () {
+  let one = dates.epoch_of_iso("1970-01-02T00:00:00Z");
+  assert_equal(one, 86400);
+});

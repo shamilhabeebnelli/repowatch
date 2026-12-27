@@ -1,0 +1,169 @@
+module tg;
+
+let cached_username = "";
+
+fn api_base() {
+  let value = env("TELEGRAM_API_BASE");
+  if (value == nil) {
+    return "https://api.telegram.org";
+  }
+  return value;
+}
+
+fn token() {
+  let value = env("BOT_TOKEN");
+  if (value == nil) {
+    return "";
+  }
+  return value;
+}
+
+fn chat() {
+  let value = env("CHAT_ID");
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+export fn enabled() {
+  return len(token()) > 0 and len(chat()) > 0;
+}
+
+export fn scrub(text) {
+  let out = str(text);
+  let secret = token();
+  if (len(secret) == 0) {
+    return out;
+  }
+  return replace(out, secret, "***");
+}
+
+fn digits_of(text) {
+  let out = "";
+  for (i in 0..len(text)) {
+    let ch = slice(text, i, i + 1);
+    let is_digit = ch == "0" or ch == "1" or ch == "2" or ch == "3" or ch == "4" or ch == "5" or ch == "6" or ch == "7" or ch == "8" or ch == "9";
+    if (is_digit) {
+      out = out + ch;
+    } else {
+      if (len(out) > 0) {
+        return out;
+      }
+    }
+  }
+  return out;
+}
+
+fn retry_after(message) {
+  let parts = split(lower(str(message)), "retry after");
+  if (len(parts) < 2) {
+    return 1;
+  }
+  let seconds = digits_of(parts[1]);
+  if (len(seconds) == 0) {
+    return 1;
+  }
+  let value = num(seconds);
+  if (value < 1) {
+    return 1;
+  }
+  if (value > 30) {
+    return 30;
+  }
+  return value;
+}
+
+fn worth_retry(message) {
+  let text = lower(str(message));
+  if (contains(text, "too many requests")) {
+    return true;
+  }
+  if (contains(text, "retry after")) {
+    return true;
+  }
+  if (contains(text, "etimedout")) {
+    return true;
+  }
+  if (contains(text, "econnreset")) {
+    return true;
+  }
+  if (contains(text, "enotfound")) {
+    return true;
+  }
+  if (contains(text, "aggregateerror")) {
+    return true;
+  }
+  if (contains(text, "timed out")) {
+    return true;
+  }
+  return false;
+}
+
+export fn call(method, payload) -> result<any> {
+  let url = api_base() + "/bot" + token() + "/" + method;
+  let answer = http_post(url, json_stringify(payload), { "content-type": "application/json" });
+  if (is_err(answer)) {
+    return err(scrub(method + ": " + error_of(answer)));
+  }
+  let reply = unwrap(answer);
+  let parsed = parse_json(reply.body);
+  if (is_err(parsed)) {
+    return err(method + ": the answer was not json");
+  }
+  let body = unwrap(parsed);
+  if (body.ok != true) {
+    let why = "http " + str(reply.status);
+    if (body.description != nil) {
+      why = str(body.description);
+    }
+    return err(scrub(method + ": " + why));
+  }
+  return ok(body.result);
+}
+
+export fn send(text) -> result<any> {
+  let payload = { chat_id: chat(), text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
+  let answer = call("sendMessage", payload);
+  let attempt = 0;
+  while (is_err(answer) and attempt < 2) {
+    let why = error_of(answer);
+    if (worth_retry(why) == false) {
+      return answer;
+    }
+    let wait = 1;
+    if (contains(lower(why), "retry after")) {
+      wait = retry_after(why);
+    }
+    print "telegram: retrying in " + str(wait) + "s: " + why;
+    sleep(wait * 1000 + 250);
+    attempt = attempt + 1;
+    answer = call("sendMessage", payload);
+  }
+  return answer;
+}
+
+export fn username() {
+  if (len(cached_username) > 0) {
+    return cached_username;
+  }
+  if (len(token()) == 0) {
+    return "";
+  }
+  let me = call("getMe", {});
+  if (is_ok(me)) {
+    let user = unwrap(me);
+    if (user.username != nil) {
+      cached_username = str(user.username);
+    }
+  }
+  return cached_username;
+}
+
+export fn deliver(html, plain) -> result<any> {
+  if (enabled() == false) {
+    print "log: " + plain;
+    return ok(nil);
+  }
+  return send(html);
+}

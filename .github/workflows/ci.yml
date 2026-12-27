@@ -1,0 +1,45 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      STATE_PATH: /tmp/repowatch-state.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: get moss at the pinned commit
+        run: |
+          git clone https://github.com/shamilhabeebnelli/moss /tmp/moss
+          git -C /tmp/moss checkout 46b3b420426b36b296798ec929c6d529e02f4d14
+      - name: every file compiles and type checks
+        run: |
+          node /tmp/moss/bin/moss.js check src/main.moss
+          node /tmp/moss/bin/moss.js check fake/server.moss
+      - name: every file is in the canonical layout
+        run: node /tmp/moss/bin/moss.js fmt --check src/*.moss fake/*.moss test/*.moss
+      - name: the linter finds nothing
+        run: node /tmp/moss/bin/moss.js lint --strict src
+      - name: the moss test suite
+        run: node /tmp/moss/bin/moss.js test test
+      - name: the bot watches a fake github and reports what changed
+        run: |
+          node /tmp/moss/bin/moss.js --serve fake/server.moss > /tmp/fake.log 2>&1 &
+          sleep 3
+          rm -f /tmp/repowatch-sent.txt /tmp/repowatch-state.json
+          echo 1 > /tmp/repowatch-phase
+          GITHUB_TOKEN=fake GITHUB_API_BASE=http://127.0.0.1:8291 TELEGRAM_API_BASE=http://127.0.0.1:8291 BOT_TOKEN=fake CHAT_ID=1 RUN_ONCE=1 WATCH_SLICE=5 node /tmp/moss/bin/moss.js src/main.moss | tee /tmp/run1.log
+          echo 2 > /tmp/repowatch-phase
+          GITHUB_TOKEN=fake GITHUB_API_BASE=http://127.0.0.1:8291 TELEGRAM_API_BASE=http://127.0.0.1:8291 BOT_TOKEN=fake CHAT_ID=1 RUN_ONCE=1 WATCH_SLICE=5 node /tmp/moss/bin/moss.js src/main.moss | tee /tmp/run2.log
+          grep -q "watching 2 repos" /tmp/repowatch-sent.txt
+          grep -q "starred by" /tmp/repowatch-sent.txt
+          grep -q "newforker" /tmp/repowatch-sent.txt
+          grep -q "fork deleted, was" /tmp/repowatch-sent.txt
+          grep -q "follower left" /tmp/repowatch-sent.txt
+          grep -q "0 new" /tmp/run2.log && exit 1 || true
+          echo "the fake cycle reported every change"

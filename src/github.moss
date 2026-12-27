@@ -1,0 +1,103 @@
+module github;
+
+let last_remaining = -1;
+
+let last_status = 0;
+
+fn api_base() {
+  let value = env("GITHUB_API_BASE");
+  if (value == nil) {
+    return "https://api.github.com";
+  }
+  return value;
+}
+
+export fn token() {
+  let value = env("GITHUB_TOKEN");
+  if (value == nil) {
+    return "";
+  }
+  return value;
+}
+
+export fn scrub(text) {
+  let out = str(text);
+  let secret = token();
+  if (len(secret) == 0) {
+    return out;
+  }
+  return replace(out, secret, "***");
+}
+
+fn headers() {
+  let head = { accept: "application/vnd.github+json", "user-agent": "repowatch", "x-github-api-version": "2022-11-28" };
+  let secret = token();
+  if (len(secret) > 0) {
+    head["authorization"] = "Bearer " + secret;
+  }
+  return head;
+}
+
+fn remaining_of(reply) {
+  if (type(reply.headers) != "map") {
+    return -1;
+  }
+  let raw = reply.headers["x-ratelimit-remaining"];
+  if (raw == nil) {
+    return -1;
+  }
+  let parsed = parse_number(raw);
+  if (is_err(parsed)) {
+    return -1;
+  }
+  return unwrap(parsed);
+}
+
+export fn remaining() {
+  return last_remaining;
+}
+
+export fn last_code() {
+  return last_status;
+}
+
+export fn get(path) -> result<any> {
+  let answer = http_get(api_base() + path, headers());
+  if (is_err(answer)) {
+    last_status = 0;
+    return err(scrub("github " + path + ": " + error_of(answer)));
+  }
+  let reply = unwrap(answer);
+  last_status = reply.status;
+  last_remaining = remaining_of(reply);
+  let parsed = parse_json(reply.body);
+  let data = nil;
+  if (is_ok(parsed)) {
+    data = unwrap(parsed);
+  }
+  if (reply.status != 200) {
+    let why = "http " + str(reply.status);
+    if (type(data) == "map") {
+      if (data.message != nil) {
+        why = str(data.message);
+      }
+    }
+    return err(scrub("github " + path + ": " + why));
+  }
+  if (is_err(parsed)) {
+    return err("github " + path + ": the answer was not json");
+  }
+  return ok(data);
+}
+
+export fn list(path) -> result<list<any>> {
+  let answer = get(path);
+  if (is_err(answer)) {
+    return err(error_of(answer));
+  }
+  let data = unwrap(answer);
+  if (type(data) != "list") {
+    return err("github " + path + ": wanted a list and got " + type(data));
+  }
+  return ok(data);
+}

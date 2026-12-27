@@ -1,0 +1,59 @@
+import "../src/format.moss" as format;
+
+fn star() {
+  return { kind: "star", repo: "a/b", actor: "fan", url: "", detail: "", time: "2026-12-27T03:00:00Z", id: "1" };
+}
+
+test("a star line names the repo and who starred it", fn () {
+  let text = format.line(star(), 330);
+  assert_equal(contains(text, "a/b"), true);
+  assert_equal(contains(text, "fan"), true);
+  assert_equal(contains(text, "27 Dec 08:30"), true);
+});
+
+test("a deleted fork names the old owner", fn () {
+  let one = { kind: "fork_deleted", repo: "a/b", actor: "gone", url: "", detail: "", time: "", id: "" };
+  let text = format.line(one, 330);
+  assert_equal(contains(text, "fork deleted"), true);
+  assert_equal(contains(text, "gone"), true);
+});
+
+test("a follower has no repo to link", fn () {
+  let one = { kind: "follower", repo: "", actor: "linus", url: "", detail: "", time: "", id: "" };
+  let text = format.line(one, 330);
+  assert_equal(contains(text, "new follower"), true);
+  assert_equal(contains(text, "shamilhabeebnelli"), true);
+});
+
+test("a title with angle brackets is escaped", fn () {
+  let one = { kind: "issue", repo: "a/b", actor: "fan", url: "", detail: "<script> & co", time: "", id: "" };
+  let text = format.line(one, 330);
+  assert_equal(contains(text, "&lt;script&gt; &amp; co"), true);
+});
+
+test("a long batch is split into more than one message", fn () {
+  let many = [];
+  for (i in 0..40) {
+    let one = star();
+    one["repo"] = "a/repo" + str(i);
+    push(many, one);
+  }
+  let chunks = format.messages(many, 330, 400);
+  assert_equal(len(chunks) > 1, true);
+});
+
+test("a short batch stays one message", fn () {
+  let chunks = format.messages([star()], 330, 3500);
+  assert_equal(len(chunks), 1);
+});
+
+test("the log line has no markup", fn () {
+  let text = format.plain(star(), 330);
+  assert_equal(contains(text, "<a href"), false);
+  assert_equal(contains(text, "star"), true);
+});
+
+test("one change reads as one change", fn () {
+  assert_equal(format.count_word(1), "1 change");
+  assert_equal(format.count_word(3), "3 changes");
+});

@@ -1,0 +1,217 @@
+module watch;
+
+fn number_of(value) {
+  if (type(value) == "number") {
+    return value;
+  }
+  return 0;
+}
+
+fn text_of(value) {
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+fn copy_of(source) {
+  let out = {};
+  if (type(source) != "map") {
+    return out;
+  }
+  for (key in keys(source)) {
+    out[key] = source[key];
+  }
+  return out;
+}
+
+export fn event(kind, repo, actor, url, detail) {
+  return { kind: kind, repo: repo, actor: actor, url: url, detail: detail, time: "", id: "" };
+}
+
+export fn snapshot(repo) {
+  return { full_name: text_of(repo.full_name), stars: number_of(repo.stargazers_count), forks: number_of(repo.forks_count), issues: number_of(repo.open_issues_count), description: text_of(repo.description), archived: repo.archived == true, pushed: text_of(repo.pushed_at), is_fork: repo.fork == true };
+}
+
+export fn snapshots(list) {
+  let out = {};
+  for (repo in list) {
+    let one = snapshot(repo);
+    if (len(one.full_name) > 0) {
+      out[one.full_name] = one;
+    }
+  }
+  return out;
+}
+
+export fn diff(before, after) {
+  let events = [];
+  let probes = [];
+  let next = {};
+  for (name in keys(after)) {
+    let now = after[name];
+    let was = before[name];
+    if (was == nil) {
+      push(events, event("repo_new", name, "", "https://github.com/" + name, ""));
+      next[name] = now;
+    } else {
+      let merged = copy_of(now);
+      merged["forks_known"] = was.forks_known;
+      merged["stars_known"] = was.stars_known;
+      merged["watchers_known"] = was.watchers_known;
+      merged["watchers"] = was.watchers;
+      if (now.stars != was.stars) {
+        push(probes, { kind: "stars", repo: name });
+      }
+      if (now.forks != was.forks) {
+        push(probes, { kind: "forks", repo: name });
+      }
+      if (now.description != was.description) {
+        push(events, event("repo_changed", name, "", "https://github.com/" + name, now.description));
+      }
+      if (now.archived != was.archived) {
+        let word = "archived";
+        if (now.archived == false) {
+          word = "unarchived";
+        }
+        push(events, event("repo_" + word, name, "", "https://github.com/" + name, ""));
+      }
+      next[name] = merged;
+    }
+  }
+  for (name in keys(before)) {
+    if (after[name] == nil) {
+      push(events, event("repo_gone", name, "", "", ""));
+    }
+  }
+  return { events: events, probes: probes, next: next };
+}
+
+fn logins_of(items) {
+  let out = [];
+  for (item in items) {
+    if (item.login != nil) {
+      push(out, str(item.login));
+    } else {
+      if (item.owner != nil and item.owner.login != nil) {
+        push(out, str(item.owner.login));
+      }
+    }
+  }
+  return out;
+}
+
+fn known_of(was, field) {
+  if (was == nil) {
+    return [];
+  }
+  let value = was[field];
+  if (type(value) != "list") {
+    return [];
+  }
+  return value;
+}
+
+fn listed(items, login) {
+  for (item in items) {
+    if (str(item) == login) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export fn probe(kind, repo, items, was, want_additions) {
+  let now = logins_of(items);
+  let field = "stars_known";
+  let add = "star";
+  let drop = "unstar";
+  if (kind == "forks") {
+    field = "forks_known";
+    add = "fork";
+    drop = "fork_deleted";
+  }
+  if (kind == "watchers") {
+    field = "watchers_known";
+    add = "watch";
+    drop = "unwatch";
+  }
+  if (kind == "followers") {
+    field = "follower_logins";
+    add = "follower";
+    drop = "unfollower";
+  }
+  let known = known_of(was, field);
+  let events = [];
+  if (want_additions) {
+    for (login in now) {
+      if (listed(known, login) == false) {
+        push(events, event(add, repo, login, "https://github.com/" + login, ""));
+      }
+    }
+  }
+  for (login in known) {
+    if (listed(now, login) == false) {
+      push(events, event(drop, repo, login, "https://github.com/" + login, ""));
+    }
+  }
+  return { events: events, field: field, logins: now };
+}
+
+fn day_of(item) {
+  let when = text_of(item.time);
+  if (len(when) >= 10) {
+    return slice(when, 0, 10);
+  }
+  return "";
+}
+
+export fn key_of(item) {
+  let base = item.kind + "|" + item.repo + "|" + item.actor;
+  if (item.kind == "star" or item.kind == "unstar") {
+    return base + "|" + day_of(item);
+  }
+  if (len(text_of(item.id)) > 0) {
+    return base + "|" + text_of(item.id);
+  }
+  return base;
+}
+
+export fn base_of(item) {
+  return item.kind + "|" + item.repo + "|" + item.actor;
+}
+
+export fn dedupe(items, seen) {
+  let out = [];
+  let added = [];
+  let bases = [];
+  for (item in items) {
+    let key = key_of(item);
+    let base = base_of(item);
+    if (listed(seen, key) == false and listed(added, key) == false and listed(bases, base) == false) {
+      push(added, key);
+      push(bases, base);
+      push(out, item);
+    }
+  }
+  return { events: out, keys: added };
+}
+
+export fn remember(seen, keys, limit) {
+  let out = [];
+  for (key in seen) {
+    push(out, key);
+  }
+  for (key in keys) {
+    push(out, key);
+  }
+  let extra = len(out) - limit;
+  if (extra <= 0) {
+    return out;
+  }
+  let trimmed = [];
+  for (i in 0..limit) {
+    push(trimmed, out[extra + i]);
+  }
+  return trimmed;
+}
