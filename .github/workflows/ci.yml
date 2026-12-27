@@ -15,7 +15,7 @@ jobs:
           node-version: "22"
       - name: get moss at the pinned commit
         run: |
-          git clone https://github.com/shamilhabeebnelli/moss /tmp/moss
+          git clone https://github.com/DeNelli-Go/moss /tmp/moss
           git -C /tmp/moss checkout 46b3b420426b36b296798ec929c6d529e02f4d14
       - name: every file compiles and type checks
         run: |

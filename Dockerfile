@@ -1,7 +1,7 @@
 FROM node:22-alpine
 
 RUN apk add --no-cache git \
- && git clone https://github.com/shamilhabeebnelli/moss /opt/moss \
+ && git clone https://github.com/DeNelli-Go/moss /opt/moss \
  && cd /opt/moss \
  && git checkout 46b3b420426b36b296798ec929c6d529e02f4d14
 
