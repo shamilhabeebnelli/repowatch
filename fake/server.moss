@@ -35,10 +35,13 @@ fn org_repos() {
 }
 
 fn org_events() {
+  let old = { id: "900", type: "WatchEvent", actor: { login: "oldfan" }, repo: { name: "DeNelli-Go/go-gram" }, created_at: "2026-12-25T03:00:00Z", payload: { action: "started" } };
+  let star = { id: "1001", type: "WatchEvent", actor: { login: "newfan" }, repo: { name: "DeNelli-Go/go-gram" }, created_at: "2026-12-27T03:00:00Z", payload: { action: "started" } };
+  let fork = { id: "1002", type: "ForkEvent", actor: { login: "newforker" }, repo: { name: "DeNelli-Go/go-gram" }, created_at: "2026-12-27T03:01:00Z", payload: { forkee: { full_name: "newforker/go-gram" } } };
   if (phase() == "2") {
-    return [{ id: "1001", type: "WatchEvent", actor: { login: "newfan" }, repo: { name: "DeNelli-Go/go-gram" }, created_at: "2026-12-27T03:00:00Z", payload: { action: "started" } }, { id: "1002", type: "ForkEvent", actor: { login: "newforker" }, repo: { name: "DeNelli-Go/go-gram" }, created_at: "2026-12-27T03:01:00Z", payload: { forkee: { full_name: "newforker/go-gram" } } }];
+    return [fork, star, old];
   }
-  return [];
+  return [old];
 }
 
 fn followers() {

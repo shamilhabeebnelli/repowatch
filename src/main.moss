@@ -179,11 +179,22 @@ fn read_feeds(st, collected, gap) {
     }
     let items = unwrap(answer);
     let cursor = st.cursor[scope];
-    if (cursor != nil and len(items) >= 100) {
-      if (listed(feed.ids(items), str(cursor)) == false) {
-        gap[scope] = true;
-        print "feed: the last " + scope + " event was not in the page, filling from counts";
+    let mark = "";
+    if (cursor != nil) {
+      mark = str(cursor);
+    }
+    let fresh = [];
+    let reached = false;
+    for (item in items) {
+      if (len(mark) > 0 and mark != "0" and str(item.id) == mark) {
+        reached = true;
+        break;
       }
+      push(fresh, item);
+    }
+    if (len(mark) > 0 and mark != "0" and reached == false and len(items) >= 100) {
+      gap[scope] = true;
+      print "feed: the last " + scope + " event was not in the page, filling from counts";
     }
     let newest = feed.newest(items);
     if (len(newest) > 0) {
@@ -191,7 +202,7 @@ fn read_feeds(st, collected, gap) {
     } else {
       st.cursor[scope] = "0";
     }
-    let converted = feed.convert(items, SELF);
+    let converted = feed.convert(fresh, SELF);
     for (item in converted) {
       push(collected, item);
     }
