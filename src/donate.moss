@@ -1,0 +1,60 @@
+module donate;
+
+fn field_of(source, name) {
+  if (type(source) != "map") {
+    return nil;
+  }
+  return source[name];
+}
+
+export fn intro() {
+  return "Hey, thanks for wanting to donate! repowatch is entirely run by volunteers, so this means a lot.\nWe accept the following donation methods:";
+}
+
+export fn crypto() {
+  return "We currently accept the following cryptocurrencies.\nIf you need us to add another one, let us know and we can investigate adding it to the list.\n\nBTC: bc1q2f3yvgcq4nuqf7dlr93dznmy23g62ukqfp58q3\nUSDT (TON): UQCZovBTkyX5K-dQlLvnJJ0MzHDqi8jEErC9uvHbvC7R8sD6\nUSDT (ERC20): 0xC81ECC9cAA50F6b13FBB7217Dfe3f99143C12037\nUSDT (SOL): 6ppDdEPDc6QGwQpwLTYTLMjhWqd9TUZWwgDCRv5fyNt8\nUSDT (TRC20): TVW4B77jsPdwoq6E213xao9T4JKuwWefQZ";
+}
+
+export fn link() {
+  return "https://github.com/sponsors/shamilhabeebnelli";
+}
+
+export fn keys() {
+  return { inline_keyboard: [[{ text: "Github Sponsors", url: link() }, { text: "Cryptocurrency", callback_data: "donate_crypto" }]] };
+}
+
+export fn crypto_keys() {
+  return { inline_keyboard: [[{ text: "Github Sponsors", url: link() }]] };
+}
+
+export fn take(update) {
+  let out = { handled: false, chat: "", text: "", keys: nil, edit: 0, answer: "" };
+  let message = field_of(update, "message");
+  if (message != nil) {
+    let text = field_of(message, "text");
+    if (text != nil) {
+      let said = lower(trim(str(text)));
+      if (said == "/donate") {
+        out.handled = true;
+        out.chat = str(field_of(field_of(message, "chat"), "id"));
+        out.text = intro();
+        out.keys = keys();
+      }
+    }
+    return out;
+  }
+  let query = field_of(update, "callback_query");
+  if (query != nil) {
+    let data = str(field_of(query, "data"));
+    if (data == "donate_crypto") {
+      out.handled = true;
+      out.answer = str(field_of(query, "id"));
+      let held = field_of(query, "message");
+      out.chat = str(field_of(field_of(held, "chat"), "id"));
+      out.edit = field_of(held, "message_id");
+      out.text = crypto();
+      out.keys = crypto_keys();
+    }
+  }
+  return out;
+}

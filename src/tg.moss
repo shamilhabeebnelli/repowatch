@@ -153,7 +153,7 @@ export fn username() {
 }
 
 export fn updates(offset, wait) -> result<list<any>> {
-  let payload = { offset: offset, timeout: wait, allowed_updates: ["message", "my_chat_member"] };
+  let payload = { offset: offset, timeout: wait, allowed_updates: ["message", "my_chat_member", "callback_query"] };
   let answer = call("getUpdates", payload);
   if (is_err(answer)) {
     return err(error_of(answer));
@@ -171,4 +171,18 @@ export fn deliver(chat, html, plain) -> result<any> {
     return ok(nil);
   }
   return send_to(chat, html);
+}
+
+export fn send_keys(chat, text, markup) -> result<any> {
+  let payload = { chat_id: chat, text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: markup };
+  return call("sendMessage", payload);
+}
+
+export fn edit_keys(chat, message_id, text, markup) -> result<any> {
+  let payload = { chat_id: chat, message_id: message_id, text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: markup };
+  return call("editMessageText", payload);
+}
+
+export fn answer(query_id) -> result<any> {
+  return call("answerCallbackQuery", { callback_query_id: query_id });
 }

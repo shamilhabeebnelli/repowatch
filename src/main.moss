@@ -5,6 +5,7 @@ import "feed.moss" as feed;
 import "format.moss" as format;
 import "tg.moss" as tg;
 import "dest.moss" as dest;
+import "donate.moss" as donate;
 
 let ORG = "DeNelli-Go";
 
@@ -410,6 +411,18 @@ fn poll_updates(st, wait) {
   for (update in items) {
     if (type(update.update_id) == "number" and update.update_id + 1 > highest) {
       highest = update.update_id + 1;
+    }
+    let gifted = donate.take(update);
+    if (gifted.handled == true) {
+      if (len(gifted.answer) > 0) {
+        tg.answer(gifted.answer);
+      }
+      if (gifted.edit > 0) {
+        tg.edit_keys(gifted.chat, gifted.edit, gifted.text, gifted.keys);
+      } else {
+        tg.send_keys(gifted.chat, gifted.text, gifted.keys);
+      }
+      continue;
     }
     let outcome = dest.handle(update, st.destination, tg.username(), ORG, USER);
     st["destination"] = outcome.destination;
