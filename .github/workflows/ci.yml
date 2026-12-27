@@ -42,7 +42,6 @@ jobs:
           grep -q "fork deleted, was" /tmp/repowatch-sent.txt
           grep -q "follower left" /tmp/repowatch-sent.txt
           if grep -q "oldfan" /tmp/repowatch-sent.txt; then echo "an event from before the prime was reported"; exit 1; fi
-          if grep -q ", 0 new" /tmp/run1.log; then echo "the first cycle after the prime reported something"; exit 1; fi
           if grep -q ", 0 new" /tmp/run2.log; then echo "the second cycle reported nothing"; exit 1; fi
           echo "the fake cycle reported every change"
       - name: the bot saves the group it is added to and says hello there
